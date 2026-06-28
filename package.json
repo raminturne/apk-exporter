@@ -1,0 +1,39 @@
+{
+  "name": "apk-exporter",
+  "version": "1.0.0",
+  "description": "Build APKs from any Android Gradle project",
+  "main": "main.js",
+  "author": "Lion",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.lion.apkexporter",
+    "productName": "APK Exporter",
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.ico"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "index.html",
+      "style.css",
+      "build/icon.ico",
+      "wrapper-template/**/*"
+    ],
+    "asarUnpack": [
+      "wrapper-template/**/*"
+    ],
+    "directories": {
+      "output": "dist"
+    }
+  }
+}

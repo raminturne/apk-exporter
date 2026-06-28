@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>APK Exporter</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>APK Exporter</h1>
+      <p class="subtitle">Convert any Android Gradle project into an installable APK</p>
+    </header>
+
+    <section class="card">
+      <div class="row between">
+        <h2>Prerequisites</h2>
+        <button id="recheckBtn" class="btn ghost small">Recheck</button>
+      </div>
+      <div id="prereqList"></div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <button id="pickBtn" class="btn primary">Choose Project Folder</button>
+        <span id="projectLabel" class="muted">No project selected</span>
+      </div>
+      <div id="projectStatus" class="status hidden"></div>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <label class="radio">
+          <input type="radio" name="buildType" value="debug" checked />
+          Debug APK
+        </label>
+        <label class="radio">
+          <input type="radio" name="buildType" value="release" />
+          Release APK
+        </label>
+        <button id="buildBtn" class="btn accent" disabled>Build APK</button>
+        <button id="cancelBtn" class="btn danger hidden">Cancel</button>
+      </div>
+    </section>
+
+    <section class="card grow">
+      <div class="row between">
+        <h2>Build Log</h2>
+        <span id="spinner" class="spinner hidden"></span>
+      </div>
+      <pre id="log"></pre>
+    </section>
+
+    <section id="resultCard" class="card hidden">
+      <h2>Build Result</h2>
+      <div id="resultBody"></div>
+    </section>
+
+    <footer>
+      Created by Ramin Turne  — Telegram: <span class="tg">Fast_Amozesh</span>
+    </footer>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

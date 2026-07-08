@@ -7,6 +7,26 @@ const { spawn, spawnSync } = require('child_process');
 let mainWindow;
 let currentBuild = null;
 
+// ---------- Bundled resource paths ----------
+//
+// When packaged via electron-builder, extraResources/ ends up at
+//   <installDir>/resources/extras/{jdk,android-sdk}/
+// During `npm start` (dev), we look at build/extras/ in the repo so the
+// same code paths work without an install.
+
+function extrasRoot() {
+  if (app.isPackaged) return path.join(process.resourcesPath, 'extras');
+  return path.join(__dirname, 'build', 'extras');
+}
+
+function bundledJdkRoot() {
+  return path.join(extrasRoot(), 'jdk');
+}
+
+function bundledSdkRoot() {
+  return path.join(extrasRoot(), 'android-sdk');
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 980,
@@ -130,6 +150,14 @@ function detectJdk() {
     return { found: true, home: null, major: pathMajor, source: 'PATH' };
   }
 
+  const bundled = bundledJdkRoot();
+  const bundledExe = path.join(bundled, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+  if (fs.existsSync(bundledExe)) {
+    const major = readJavaVersion(bundledExe);
+    tried.push({ home: bundled, major });
+    if (major && major >= 17) return { found: true, home: bundled, major, source: 'bundled' };
+  }
+
   return { found: false, tried };
 }
 
@@ -152,6 +180,9 @@ function detectAndroidSdk() {
   const localAppData = process.env['LOCALAPPDATA'] || '';
   const defaultDir = path.join(localAppData, 'Android', 'Sdk');
   if (looksLikeSdk(defaultDir)) return { found: true, home: defaultDir, source: 'default' };
+
+  const bundled = bundledSdkRoot();
+  if (looksLikeSdk(bundled)) return { found: true, home: bundled, source: 'bundled' };
 
   return { found: false };
 }
@@ -332,6 +363,17 @@ ipcMain.handle('start-build', async (event, { projectDir, buildType }) => {
   // at this same debug.keystore convention, so release builds need it too.
   const keystoreCreated = ensureDebugKeystore(projectDir, jdk.home);
 
+  // First-run setup of a bundled SDK (auto-accept licenses).
+  if (sdk.source === 'bundled') {
+    const ready = await ensureSdkReady(sdk.home, jdk.home, (chunk) => {
+      mainWindow.webContents.send('build-log', chunk);
+    });
+    if (!ready.ok) {
+      currentBuild = null;
+      return { ok: false, error: ready.error || 'Bundled SDK setup failed.' };
+    }
+  }
+
   const isWin = process.platform === 'win32';
   const gradlewPath = path.join(projectDir, isWin ? 'gradlew.bat' : 'gradlew');
 
@@ -342,6 +384,11 @@ ipcMain.handle('start-build', async (event, { projectDir, buildType }) => {
   if (sdk.home) {
     env.ANDROID_HOME = sdk.home;
     env.ANDROID_SDK_ROOT = sdk.home;
+    if (sdk.source === 'bundled') {
+      // Make platform-tools/adb available to Gradle without polluting PATH globally.
+      const ptBin = path.join(sdk.home, 'platform-tools');
+      env.PATH = `${ptBin}${path.delimiter}${env.PATH || ''}`;
+    }
   }
 
   // Quoting the whole command as one string avoids cmd.exe mis-splitting paths
@@ -400,6 +447,74 @@ function findApks(projectDir) {
   return results.filter((f) => f.endsWith('.apk'));
 }
 
+// ---------- Bundled SDK first-run setup ----------
+
+async function ensureSdkReady(sdkHome, jdkHome, onLog) {
+  if (!sdkHome) return { ok: true, alreadyReady: true };
+  const flagPath = path.join(app.getPath('userData'), 'sdk-initialized.flag');
+  if (fs.existsSync(flagPath)) return { ok: true, alreadyReady: true };
+
+  const sdkmanager = path.join(
+    sdkHome, 'cmdline-tools', process.platform === 'win32' ? 'latest\\bin\\sdkmanager.bat' : 'latest/bin/sdkmanager'
+  );
+
+  // If licenses/ already contains accepted hashes (i.e. this SDK was prepared
+  // by scripts/prepare-bundles.js), trust them and write the flag immediately.
+  const licensesDir = path.join(sdkHome, 'licenses');
+  let preAccepted = false;
+  try {
+    if (fs.existsSync(licensesDir) && fs.readdirSync(licensesDir).length > 0) {
+      preAccepted = true;
+    }
+  } catch (_) {}
+
+  if (!fs.existsSync(sdkmanager) || preAccepted) {
+    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
+    fs.writeFileSync(flagPath, new Date().toISOString());
+    return { ok: true, alreadyReady: true };
+  }
+
+  onLog && onLog('[apk-exporter] First-time setup: accepting Android SDK licenses (bundled)...\n');
+
+  const env = { ...process.env };
+  if (jdkHome) env.JAVA_HOME = jdkHome;
+
+  try {
+    let out = '';
+    if (process.platform === 'win32') {
+      const child = spawn(
+        'cmd.exe',
+        ['/c', `""${sdkmanager}" --licenses --sdk_root="${sdkHome}""`],
+        { cwd: sdkHome, env, stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+      child.stdin.write(Buffer.from('y\n'.repeat(50)));
+      child.stdin.end();
+      const so = [];
+      const se = [];
+      child.stdout.on('data', (d) => so.push(d));
+      child.stderr.on('data', (d) => se.push(d));
+      await new Promise((resolve) => child.on('exit', () => resolve()));
+      out = Buffer.concat(so).toString('utf-8') + Buffer.concat(se).toString('utf-8');
+    } else {
+      const res = spawnSync(sdkmanager, ['--licenses', '--sdk_root=' + sdkHome], {
+        cwd: sdkHome,
+        env,
+        input: 'y\n'.repeat(50),
+      });
+      out = `${res.stdout || ''}${res.stderr || ''}`;
+    }
+
+    fs.mkdirSync(path.dirname(flagPath), { recursive: true });
+    fs.writeFileSync(flagPath, new Date().toISOString());
+    if (out.toLowerCase().includes('all sdk package licenses accepted')) {
+      onLog && onLog('[apk-exporter] SDK licenses accepted.\n');
+    }
+    return { ok: true, alreadyReady: false };
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+}
+
 function walk(dir, results) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -424,4 +539,19 @@ const TRUSTED_LINKS = {
 ipcMain.handle('open-guidance-link', async (event, key) => {
   const url = TRUSTED_LINKS[key];
   if (url) shell.openExternal(url);
+});
+
+ipcMain.handle('bundled-paths', async () => {
+  return {
+    jdk: bundledJdkRoot(),
+    sdk: bundledSdkRoot(),
+    packaged: app.isPackaged,
+  };
+});
+
+ipcMain.handle('reveal-bundled', async (_event, which) => {
+  const dir = which === 'sdk' ? bundledSdkRoot() : bundledJdkRoot();
+  if (!fs.existsSync(dir)) return { ok: false, error: `Path not found: ${dir}` };
+  shell.openPath(dir);
+  return { ok: true, dir };
 });

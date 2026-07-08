@@ -14,6 +14,19 @@ let selectedProjectDir = null;
 let projectValid = false;
 let prereqsOk = false;
 
+function describeSource(source) {
+  switch (source) {
+    case 'manual':   return 'manually set';
+    case 'JAVA_HOME':return 'from JAVA_HOME';
+    case 'scan':     return 'auto-detected';
+    case 'PATH':     return 'on PATH';
+    case 'env':      return 'from ANDROID_HOME';
+    case 'default':  return 'default install';
+    case 'bundled':  return 'bundled with APK Exporter';
+    default:         return '';
+  }
+}
+
 async function refreshPrereqs() {
   const { jdk, sdk } = await window.api.checkPrereqs();
 
@@ -22,32 +35,46 @@ async function refreshPrereqs() {
     name: 'JDK 17+',
     ok: jdk.found,
     detail: jdk.found
-      ? `Found Java ${jdk.major}${jdk.home ? ` at ${jdk.home}` : ' on PATH'}${jdk.source === 'manual' ? ' (set manually)' : ''}`
-      : 'Not found. Install Temurin JDK 21, then click Recheck — or set the path manually.',
+      ? `Found Java ${jdk.major}${
+          jdk.home ? ` at ${jdk.home}` : ' on PATH'
+        } (${describeSource(jdk.source)})`
+      : 'Not found on this system. Bundled JDK 21 will be used if available, otherwise set the path manually.',
     installKey: 'jdk',
     isManual: jdk.source === 'manual',
+    isBundled: jdk.source === 'bundled',
+    revealBundledKey: 'jdk',
     onBrowse: () => window.api.pickJdkFolder(),
     onClear: () => window.api.clearJdkPath(),
+    onRevealBundled: () => window.api.revealBundled('jdk'),
   }));
   prereqList.appendChild(renderPrereqRow({
     name: 'Android SDK',
     ok: sdk.found,
     detail: sdk.found
-      ? `Found at ${sdk.home}${sdk.source === 'manual' ? ' (set manually)' : ''}`
-      : 'Not found. Install Android Studio (it includes the SDK), then click Recheck — or set the path manually.',
+      ? `Found at ${sdk.home} (${describeSource(sdk.source)})`
+      : 'Not found on this system. Bundled Android SDK will be used if available, otherwise set the path manually.',
     installKey: 'sdk',
     isManual: sdk.source === 'manual',
+    isBundled: sdk.source === 'bundled',
+    revealBundledKey: 'sdk',
     onBrowse: () => window.api.pickSdkFolder(),
     onClear: () => window.api.clearSdkPath(),
+    onRevealBundled: () => window.api.revealBundled('sdk'),
   }));
 
   prereqsOk = jdk.found && sdk.found;
   updateBuildButton();
 }
 
-function renderPrereqRow({ name, ok, detail, installKey, isManual, onBrowse, onClear }) {
+function renderPrereqRow({ name, ok, detail, installKey, isManual, isBundled, onBrowse, onClear, onRevealBundled }) {
   const row = document.createElement('div');
   row.className = 'prereq-item';
+  const actions = [];
+  if (!ok) actions.push('<button class="btn primary small install-btn">Install</button>');
+  if (isBundled) actions.push('<button class="btn ghost small bundled-btn">Show in Folder</button>');
+  actions.push('<button class="btn ghost small browse-btn">Set Path Manually</button>');
+  if (isManual) actions.push('<button class="btn ghost small reset-btn">Auto-detect</button>');
+
   row.innerHTML = `
     <div class="prereq-left">
       <span class="badge ${ok ? 'good' : 'bad'}">${ok ? 'OK' : 'MISSING'}</span>
@@ -57,14 +84,15 @@ function renderPrereqRow({ name, ok, detail, installKey, isManual, onBrowse, onC
       </span>
     </div>
     <div class="prereq-actions">
-      ${ok ? '' : '<button class="btn primary small install-btn">Install</button>'}
-      <button class="btn ghost small browse-btn">Set Path Manually</button>
-      ${isManual ? '<button class="btn ghost small reset-btn">Auto-detect</button>' : ''}
+      ${actions.join('')}
     </div>
   `;
 
   if (!ok) {
     row.querySelector('.install-btn').addEventListener('click', () => window.api.openGuidanceLink(installKey));
+  }
+  if (isBundled) {
+    row.querySelector('.bundled-btn').addEventListener('click', onRevealBundled);
   }
   row.querySelector('.browse-btn').addEventListener('click', async () => {
     const result = await onBrowse();

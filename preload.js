@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('api', {
   revealFile: (filePath) => ipcRenderer.invoke('reveal-file', filePath),
   openFolder: (dirPath) => ipcRenderer.invoke('open-folder', dirPath),
   openGuidanceLink: (key) => ipcRenderer.invoke('open-guidance-link', key),
+  bundledPaths: () => ipcRenderer.invoke('bundled-paths'),
+  revealBundled: (which) => ipcRenderer.invoke('reveal-bundled', which),
   onBuildLog: (callback) => ipcRenderer.on('build-log', (_event, chunk) => callback(chunk)),
   onBuildDone: (callback) => ipcRenderer.on('build-done', (_event, result) => callback(result)),
 });

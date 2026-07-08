@@ -1,13 +1,16 @@
 {
   "name": "apk-exporter",
-  "version": "1.0.0",
-  "description": "Build APKs from any Android Gradle project",
+  "version": "1.1.0",
+  "description": "Build APKs from any Android Gradle project. Bundled with JDK 21 + Android SDK.",
   "main": "main.js",
   "author": "Lion",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder"
+    "prepare-bundles": "node scripts/prepare-bundles.js",
+    "clean-bundles": "node scripts/prepare-bundles.js --clean",
+    "dist": "npm run prepare-bundles && electron-builder",
+    "dist:bundle-only": "electron-builder"
   },
   "devDependencies": {
     "electron": "^31.0.0",
@@ -17,8 +20,18 @@
     "appId": "com.lion.apkexporter",
     "productName": "APK Exporter",
     "win": {
-      "target": "portable",
-      "icon": "build/icon.ico"
+      "target": "nsis",
+      "icon": "build/icon.ico",
+      "publisherName": "Lion"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "APK Exporter",
+      "deleteAppDataOnUninstall": false
     },
     "files": [
       "main.js",
@@ -29,8 +42,12 @@
       "build/icon.ico",
       "wrapper-template/**/*"
     ],
-    "asarUnpack": [
-      "wrapper-template/**/*"
+    "extraResources": [
+      {
+        "from": "build/extras",
+        "to": "extras",
+        "filter": ["**/*"]
+      }
     ],
     "directories": {
       "output": "dist"

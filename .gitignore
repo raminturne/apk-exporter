@@ -2,3 +2,7 @@ node_modules/
 dist/
 *.log
 debug.keystore
+
+# Bundle artifacts produced by scripts/prepare-bundles.js
+# (JDK 21 + Android SDK, ~1.5GB; downloaded once into build/extras)
+build/extras/

@@ -11,8 +11,8 @@ body {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 18px 22px;
-  gap: 12px;
+  padding: 14px 18px;
+  gap: 10px;
 }
 header h1 {
   margin: 0;
@@ -29,14 +29,15 @@ header h1 {
   background: #11161c;
   border: 1px solid #1f2a33;
   border-radius: 8px;
-  padding: 14px 16px;
+  padding: 12px 14px;
 }
 .card.grow {
   flex: 1;
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-height: 280px;
 }
+.card.collapsed { flex: 0 0 auto; }
 .row {
   display: flex;
   align-items: center;
@@ -116,6 +117,84 @@ header h1 {
   font-size: 13px;
 }
 
+/* ---- Mode tabs + panels ---- */
+.tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid #1f2a33;
+}
+.tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: #8aa0ad;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.tab:hover { color: #d7e0e6; }
+.tab.active {
+  color: #5ee7ff;
+  border-bottom-color: #5ee7ff;
+}
+.panel { display: flex; flex-direction: column; gap: 12px; }
+
+/* ---- Website form fields ---- */
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field-label { font-size: 12px; color: #8aa0ad; }
+.field input {
+  background: #0c1117;
+  border: 1px solid #2a3742;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: #d7e0e6;
+  font-size: 13px;
+  font-family: inherit;
+}
+.field input:focus {
+  outline: none;
+  border-color: #5ee7ff;
+}
+.field select {
+  background: #0c1117;
+  border: 1px solid #2a3742;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: #d7e0e6;
+  font-size: 13px;
+  font-family: inherit;
+}
+.field select:focus {
+  outline: none;
+  border-color: #5ee7ff;
+}
+.hint {
+  margin: 0;
+  font-size: 12px;
+  color: #8aa0ad;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.icon-preview {
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  border: 1px solid #2a3742;
+  object-fit: contain;
+  background: #0c1117;
+}
+
 h2 {
   font-size: 14px;
   margin: 0 0 8px;
@@ -130,13 +209,19 @@ pre#log {
   background: #060808;
   border: 1px solid #1a2228;
   border-radius: 6px;
-  padding: 10px;
-  font-family: 'Consolas', monospace;
-  font-size: 12px;
-  color: #9fe6a0;
+  padding: 12px 14px;
+  font-family: 'Consolas', 'Cascadia Mono', 'Menlo', monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #b9f0c0;
   overflow-y: auto;
+  overflow-x: auto;
   white-space: pre-wrap;
+  word-break: break-word;
+  min-height: 240px;
+  max-height: none;
 }
+.log-actions { display: flex; gap: 6px; align-items: center; }
 
 .spinner {
   width: 14px;
@@ -159,7 +244,9 @@ pre#log {
   padding: 8px 10px;
   margin-top: 6px;
 }
+.apk-paths { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .apk-path { color: #9fe6a0; font-size: 12px; word-break: break-all; }
+.apk-path.exported { color: #8aa0ad; font-size: 11px; }
 
 footer {
   text-align: center;

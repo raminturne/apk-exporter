@@ -12,41 +12,106 @@
       <p class="subtitle">Convert any Android Gradle project into an installable APK</p>
     </header>
 
-    <section class="card">
+    <section id="prereqCard" class="card">
       <div class="row between">
         <h2>Prerequisites</h2>
-        <button id="recheckBtn" class="btn ghost small">Recheck</button>
+        <div class="log-actions">
+          <button id="togglePrereqBtn" class="btn ghost small">Hide</button>
+          <button id="recheckBtn" class="btn ghost small">Recheck</button>
+        </div>
       </div>
       <div id="prereqList"></div>
     </section>
 
     <section class="card">
-      <div class="row">
-        <button id="pickBtn" class="btn primary">Choose Project Folder</button>
-        <span id="projectLabel" class="muted">No project selected</span>
+      <div class="tabs">
+        <button id="tabProject" class="tab active">Android Project</button>
+        <button id="tabWebsite" class="tab">Website → APK</button>
       </div>
-      <div id="projectStatus" class="status hidden"></div>
-    </section>
 
-    <section class="card">
-      <div class="row">
-        <label class="radio">
-          <input type="radio" name="buildType" value="debug" checked />
-          Debug APK
-        </label>
-        <label class="radio">
-          <input type="radio" name="buildType" value="release" />
-          Release APK
-        </label>
-        <button id="buildBtn" class="btn accent" disabled>Build APK</button>
-        <button id="cancelBtn" class="btn danger hidden">Cancel</button>
+      <!-- Panel: existing Android Gradle project -->
+      <div id="panelProject" class="panel">
+        <div class="row">
+          <button id="pickBtn" class="btn primary">Choose Project Folder</button>
+          <span id="projectLabel" class="muted">No project selected</span>
+        </div>
+        <div id="projectStatus" class="status hidden"></div>
+        <div class="row">
+          <button id="pickProjectIconBtn" class="btn ghost small">Choose Launcher Icon</button>
+          <img id="projectIconPreview" class="icon-preview hidden" alt="" />
+          <span id="projectIconLabel" class="muted">No icon selected (project's existing icon will be used)</span>
+          <button id="clearProjectIconBtn" class="btn ghost small hidden">Clear</button>
+        </div>
+        <div class="row">
+          <label class="radio">
+            <input type="radio" name="buildType" value="debug" checked />
+            Debug APK
+          </label>
+          <label class="radio">
+            <input type="radio" name="buildType" value="release" />
+            Release APK
+          </label>
+          <button id="buildBtn" class="btn accent" disabled>Build APK</button>
+          <button id="cancelBtn" class="btn danger hidden">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Panel: turn a website folder into an APK -->
+      <div id="panelWebsite" class="panel hidden">
+        <div class="row">
+          <button id="pickWebBtn" class="btn primary">Choose Website Folder</button>
+          <span id="webLabel" class="muted">No folder selected</span>
+        </div>
+        <div id="webStatus" class="status hidden"></div>
+
+        <div id="sourceRow" class="row hidden">
+          <label class="field" style="flex:1; min-width:220px">
+            <span class="field-label">Source subfolder</span>
+            <select id="sourceSelect"></select>
+          </label>
+          <button id="buildSourceBtn" class="btn ghost small hidden">Build source first</button>
+          <span id="sourceHint" class="muted"></span>
+        </div>
+
+        <div class="field-grid">
+          <label class="field">
+            <span class="field-label">App name</span>
+            <input id="appNameInput" type="text" placeholder="My App" />
+          </label>
+          <label class="field">
+            <span class="field-label">Package name</span>
+            <input id="packageInput" type="text" placeholder="com.example.myapp" spellcheck="false" />
+          </label>
+        </div>
+        <div class="row">
+          <button id="pickIconBtn" class="btn ghost small">Choose Launcher Icon</button>
+          <img id="iconPreview" class="icon-preview hidden" alt="" />
+          <span id="iconLabel" class="muted">No icon selected (default will be used)</span>
+          <button id="clearIconBtn" class="btn ghost small hidden">Clear</button>
+        </div>
+        <div class="row">
+          <label class="radio">
+            <input type="radio" name="buildTypeWeb" value="debug" checked />
+            Debug APK
+          </label>
+          <label class="radio">
+            <input type="radio" name="buildTypeWeb" value="release" />
+            Release APK
+          </label>
+          <button id="webBuildBtn" class="btn accent" disabled>Build APK from Website</button>
+          <button id="webCancelBtn" class="btn danger hidden">Cancel</button>
+        </div>
       </div>
     </section>
 
     <section class="card grow">
       <div class="row between">
         <h2>Build Log</h2>
-        <span id="spinner" class="spinner hidden"></span>
+        <div class="log-actions">
+          <span id="spinner" class="spinner hidden"></span>
+          <button id="copyLogBtn" class="btn ghost small">Copy</button>
+          <button id="clearLogBtn" class="btn ghost small">Clear</button>
+        </div>
       </div>
       <pre id="log"></pre>
     </section>

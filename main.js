@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn, spawnSync } = require('child_process');
+const web = require('./website-builder');
 
 let mainWindow;
 let currentBuild = null;
@@ -42,7 +43,12 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  mainWindow.loadFile('index.html');
+  // Allow opening directly to a specific tab via CLI flag, e.g.
+  // `electron . --tab=website` loads index.html with hash so renderer.js
+  // activates the Website → APK panel on startup. Defaults to project tab.
+  const tabArg = process.argv.find((a) => a.startsWith('--tab='));
+  const tabName = tabArg ? tabArg.slice('--tab='.length) : 'project';
+  mainWindow.loadFile('index.html', { hash: tabName });
 }
 
 app.whenReady().then(createWindow);
@@ -248,6 +254,63 @@ ipcMain.handle('clear-sdk-path', async () => {
   return { ok: true };
 });
 
+// ---------- Export path (where finished APKs get copied) ----------
+
+function defaultExportPath() {
+  return path.join(app.getPath('documents'), 'APK Exporter', 'Exports');
+}
+
+function getExportPath() {
+  const cfg = loadConfig();
+  return cfg.exportPath || defaultExportPath();
+}
+
+function exportPathIsManual() {
+  return typeof loadConfig().exportPath === 'string';
+}
+
+ipcMain.handle('get-export-path', async () => {
+  return { dir: getExportPath(), isManual: exportPathIsManual() };
+});
+
+ipcMain.handle('pick-export-folder', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'createDirectory'],
+    title: 'Select the folder where finished APKs should be saved',
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+
+  const dir = result.filePaths[0];
+  const config = loadConfig();
+  config.exportPath = dir;
+  saveConfig(config);
+  return { ok: true, dir };
+});
+
+ipcMain.handle('clear-export-path', async () => {
+  const config = loadConfig();
+  delete config.exportPath;
+  saveConfig(config);
+  return { ok: true, dir: defaultExportPath() };
+});
+
+// Copy every produced APK into the export folder with a timestamped filename
+// so repeated builds don't overwrite each other. Returns { dir, files }.
+function copyApksToExport(apks) {
+  const exportDir = getExportPath();
+  fs.mkdirSync(exportDir, { recursive: true });
+  const ts = web.timestampSlug();
+  const files = [];
+  for (const apk of apks) {
+    const base = path.basename(apk, path.extname(apk));
+    const destName = `${base}-${ts}${path.extname(apk)}`;
+    const destPath = path.join(exportDir, destName);
+    fs.copyFileSync(apk, destPath);
+    files.push(destPath);
+  }
+  return { dir: exportDir, files };
+}
+
 // ---------- Gradle wrapper bootstrap ----------
 
 function hasGradleWrapper(dir) {
@@ -315,6 +378,79 @@ function ensureLocalProperties(projectDir, sdkHome) {
   return true;
 }
 
+// ---------- Custom launcher icon for an existing Android project ----------
+//
+// Copies a user-supplied PNG/JPG into every mipmap density bucket as
+// ic_launcher and rewrites AndroidManifest.xml so the project's
+// android:icon attribute points at it. Existing icons in those folders are
+// overwritten; the roundIcon attribute (if any) is also repointed to the
+// same resource so the launcher badge is consistent.
+
+const MIPMAP_BUCKETS = [
+  'mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi',
+  'mipmap-xxhdpi', 'mipmap-xxxhdpi',
+];
+
+function findAppMainDir(projectDir) {
+  return path.join(projectDir, 'app', 'src', 'main');
+}
+
+function setManifestIcon(manifestPath, iconAttr, roundIconAttr) {
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`AndroidManifest.xml not found at ${manifestPath}`);
+  }
+  let manifest = fs.readFileSync(manifestPath, 'utf-8');
+
+  // Remove any existing android:icon / android:roundIcon on <application>.
+  manifest = manifest.replace(
+    /<application\b([^>]*?)\/?>/i,
+    (m, attrs) => {
+      const cleaned = attrs
+        .replace(/\s+android:icon\s*=\s*"[^"]*"/gi, '')
+        .replace(/\s+android:roundIcon\s*=\s*"[^"]*"/gi, '');
+      const isSelfClosing = m.endsWith('/>');
+      const ins = `${iconAttr}${roundIconAttr}`;
+      return isSelfClosing
+        ? `<application${cleaned}${ins} />`
+        : `<application${cleaned}${ins}>`;
+    }
+  );
+
+  // If the file has no <application> tag at all (very rare), bail out.
+  if (!/<application\b/i.test(manifest)) {
+    throw new Error('AndroidManifest.xml has no <application> tag to attach the icon to.');
+  }
+
+  fs.writeFileSync(manifestPath, manifest);
+}
+
+function applyLauncherIcon(projectDir, iconPath) {
+  if (!iconPath || !fs.existsSync(iconPath)) return null;
+  const mainDir = findAppMainDir(projectDir);
+  if (!fs.existsSync(mainDir)) {
+    throw new Error(`Cannot find app module at ${mainDir}. Make sure the project has an "app" folder.`);
+  }
+
+  const ext = /\.jpe?g$/i.test(iconPath) ? 'jpg' : 'png';
+  const copied = [];
+  for (const bucket of MIPMAP_BUCKETS) {
+    const dir = path.join(mainDir, 'res', bucket);
+    fs.mkdirSync(dir, { recursive: true });
+    const dest = path.join(dir, `ic_launcher.${ext}`);
+    fs.copyFileSync(iconPath, dest);
+    copied.push(path.relative(projectDir, dest));
+  }
+
+  // Prefer round icon support if the bucket happens to contain one — we
+  // re-use the same image for both so the result is consistent.
+  const manifestPath = path.join(mainDir, 'AndroidManifest.xml');
+  setManifestIcon(manifestPath,
+    '\n        android:icon="@mipmap/ic_launcher"',
+    '\n        android:roundIcon="@mipmap/ic_launcher_round"');
+
+  return { copied };
+}
+
 ipcMain.handle('pick-project-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     properties: ['openDirectory'],
@@ -343,11 +479,33 @@ ipcMain.handle('pick-project-folder', async () => {
   };
 });
 
-ipcMain.handle('start-build', async (event, { projectDir, buildType }) => {
+ipcMain.handle('start-build', async (event, { projectDir, buildType, iconPath }) => {
   if (currentBuild) {
     return { ok: false, error: 'A build is already running.' };
   }
+  if (!projectDir || !fs.existsSync(projectDir)) {
+    return { ok: false, error: 'The selected project folder no longer exists.' };
+  }
+  const log = (msg) => mainWindow.webContents.send('build-log', msg);
+  if (iconPath && fs.existsSync(iconPath)) {
+    try {
+      log(`[apk-exporter] Applying custom launcher icon: ${iconPath}\n`);
+      const result = applyLauncherIcon(projectDir, iconPath);
+      if (result) {
+        log(`[apk-exporter] Icon copied to ${result.copied.length} mipmap density folders.\n`);
+      }
+    } catch (err) {
+      return { ok: false, error: `Failed to apply launcher icon: ${err.message}` };
+    }
+  }
+  return runGradleBuild(projectDir, buildType);
+});
 
+// Shared Gradle runner used by BOTH the "existing project" flow and the
+// "website -> APK" flow. Prepares wrapper/keystore/local.properties, spawns
+// Gradle, streams stdout/stderr via 'build-log', and emits 'build-done'.
+// Returns { ok } once the process has been spawned (or an error object).
+async function runGradleBuild(projectDir, buildType) {
   const jdk = detectJdk();
   const sdk = detectAndroidSdk();
   if (!jdk.found) {
@@ -424,11 +582,20 @@ ipcMain.handle('start-build', async (event, { projectDir, buildType }) => {
       return;
     }
     const apks = findApks(projectDir);
-    mainWindow.webContents.send('build-done', { ok: true, apks });
+    let exported = null;
+    try {
+      exported = copyApksToExport(apks);
+      mainWindow.webContents.send('build-log',
+        `[apk-exporter] Exported ${apks.length} APK(s) to:\n    ${exported.dir}\n`);
+    } catch (err) {
+      mainWindow.webContents.send('build-log',
+        `[apk-exporter] Warning: could not export APKs (${err.message}). Originals are still in the build output folder.\n`);
+    }
+    mainWindow.webContents.send('build-done', { ok: true, apks, exported });
   });
 
   return { ok: true };
-});
+}
 
 ipcMain.handle('cancel-build', async () => {
   if (currentBuild) {
@@ -522,6 +689,156 @@ function walk(dir, results) {
     else if (entry.name.endsWith('.apk')) results.push(full);
   }
 }
+
+// ============================================================================
+//  Website -> APK
+//
+//  Wraps a folder of static web files (HTML/CSS/JS) into a minimal Android
+//  WebView app and builds it with the same Gradle pipeline as normal projects.
+//
+//  Safety model:
+//    * The original website folder is NEVER modified — we only read from it.
+//    * The generated Android project lives in a separate scratch dir, so the
+//      user's folder structure stays exactly as it was.
+// ============================================================================
+
+function websiteWorkRoot() {
+  return path.join(app.getPath('userData'), 'website-builds');
+}
+
+ipcMain.handle('pick-website-folder', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory'],
+    title: 'Select the website folder (or the framework project folder)',
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+
+  const dir = result.filePaths[0];
+  const inspection = web.inspectWebsiteFolder(dir);
+  const name = path.basename(dir);
+
+  return {
+    dir,
+    inspection,
+    valid: !!inspection.entry,
+    entry: inspection.entry,
+    suggestedName: name,
+    suggestedPackage: web.suggestPackage(name),
+    resolvedSiteDir: inspection.suggestedSiteDir,
+  };
+});
+
+ipcMain.handle('build-website-source', async (event, { projectDir }) => {
+  if (!projectDir || !fs.existsSync(projectDir)) {
+    return { ok: false, error: 'The selected project folder no longer exists.' };
+  }
+  const pkgPath = path.join(projectDir, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    return { ok: false, error: 'No package.json found in this folder — nothing to build.' };
+  }
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+  } catch (err) {
+    return { ok: false, error: `Could not read package.json: ${err.message}` };
+  }
+  const buildScript = pkg.scripts && pkg.scripts.build;
+  if (!buildScript) {
+    return { ok: false, error: 'package.json has no "build" script.' };
+  }
+
+  const log = (msg) => mainWindow.webContents.send('build-log', msg);
+  log(`[apk-exporter] Installing dependencies (npm install) in:\n    ${projectDir}\n`);
+
+  const isWin = process.platform === 'win32';
+  const env = { ...process.env };
+
+  const runCmd = (cmdLine) => new Promise((resolve) => {
+    const child = isWin
+      ? spawn(cmdLine, { cwd: projectDir, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn(cmdLine, { cwd: projectDir, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    child.stdout.on('data', (d) => log(d.toString()));
+    child.stderr.on('data', (d) => log(d.toString()));
+    child.on('error', (err) => resolve({ code: -1, error: err.message }));
+    child.on('exit', (code) => resolve({ code }));
+  });
+
+  // 1) npm install (skip if node_modules already populated)
+  if (!fs.existsSync(path.join(projectDir, 'node_modules'))) {
+    const installCmd = isWin ? 'npm.cmd install --no-audit --no-fund' : 'npm install --no-audit --no-fund';
+    const r = await runCmd(installCmd);
+    if (r.code !== 0) {
+      return { ok: false, error: `npm install exited with code ${r.code}` };
+    }
+  } else {
+    log('[apk-exporter] node_modules already present, skipping install.\n');
+  }
+
+  // 2) npm run build
+  log(`[apk-exporter] Running: npm run build\n`);
+  const buildCmd = isWin ? 'npm.cmd run build' : 'npm run build';
+  const r = await runCmd(buildCmd);
+  if (r.code !== 0) {
+    return { ok: false, error: `npm run build exited with code ${r.code}` };
+  }
+
+  // 3) Re-inspect so the caller knows which output dir to use.
+  const inspection = web.inspectWebsiteFolder(projectDir);
+  log(`[apk-exporter] Source built successfully. Site root: ${inspection.suggestedSiteDir}\n`);
+  return { ok: true, inspection };
+});
+
+ipcMain.handle('pick-icon-file', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openFile'],
+    title: 'Select a launcher icon (PNG or JPG, square recommended)',
+    filters: [
+      { name: 'Images', extensions: ['png', 'jpg', 'jpeg'] },
+    ],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  return result.filePaths[0];
+});
+
+ipcMain.handle('build-website-apk', async (event, { websiteDir, appName, packageName, buildType, iconPath }) => {
+  if (currentBuild) {
+    return { ok: false, error: 'A build is already running.' };
+  }
+  if (!websiteDir || !fs.existsSync(websiteDir)) {
+    return { ok: false, error: 'The selected website folder no longer exists.' };
+  }
+
+  const name = (appName || '').trim() || path.basename(websiteDir);
+  const pkg = (packageName || '').trim() || web.suggestPackage(name);
+  if (!web.isValidPackage(pkg)) {
+    return { ok: false, error: `"${pkg}" is not a valid package name. Use something like com.example.myapp (lowercase, at least two segments).` };
+  }
+  if (!web.findEntryHtml(websiteDir)) {
+    return { ok: false, error: 'No HTML file was found in that folder. Pick the folder that contains your index.html.' };
+  }
+
+  const log = (msg) => mainWindow.webContents.send('build-log', msg);
+
+  try {
+    // 1) Generate the Android WebView project in a scratch dir.
+    const sdk = detectAndroidSdk();
+    const targets = web.detectSdkTargets(sdk.home);
+    const workDir = path.join(websiteWorkRoot(), web.sanitizeSegment(name));
+    const templateDir = path.join(__dirname, 'wrapper-template');
+    log(`[apk-exporter] Generating Android project (compileSdk ${targets.compileSdk}, build-tools ${targets.buildTools})...\n`);
+    const { entry } = web.generateWebsiteProject(websiteDir, workDir, name, pkg, targets, templateDir, iconPath || '', log);
+    if (iconPath && fs.existsSync(iconPath)) {
+      log(`[apk-exporter] Using custom launcher icon: ${iconPath}\n`);
+    }
+    log(`[apk-exporter] Web entry point: www/${entry}\n`);
+    log(`[apk-exporter] Building "${name}" (${pkg})...\n`);
+
+    // 2) Run the shared Gradle pipeline against the generated project.
+    return await runGradleBuild(workDir, buildType);
+  } catch (err) {
+    return { ok: false, error: err.message };
+  }
+});
 
 ipcMain.handle('reveal-file', async (event, filePath) => {
   shell.showItemInFolder(filePath);

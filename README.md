@@ -3,7 +3,6 @@
 A small Electron desktop app that turns any Android Gradle project — **or any website folder** — into an installable APK. No Android Studio required.
 
 ![APK Exporter — Android Project mode](build/screenshot-project.png)
-![APK Exporter — Website → APK mode](build/screenshot-website.png)
 
 ## Features
 

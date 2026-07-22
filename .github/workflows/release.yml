@@ -1,0 +1,83 @@
+name: Build & Release (Windows)
+
+# Builds the full Windows installer (bundled JDK 17 + Android SDK + Gradle +
+# offline dependency cache) on a GitHub-hosted Windows runner and uploads the
+# .exe to the matching Release. Everything — the ~2 GB of downloads and the
+# ~1.5 GB installer upload — happens on GitHub's side, so nothing large is ever
+# uploaded from the maintainer's own (possibly slow) connection.
+#
+# Triggers:
+#   - pushing a version tag (v1.4.0, ...) builds and attaches to that release
+#   - manual run (Actions tab) with a tag input, e.g. to (re)build an existing
+#     release such as v1.3.0
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and attach the installer to (e.g. v1.3.0). The tag must already exist.'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      # Default checkout: the pushed tag for tag events, or the branch the
+      # manual run was dispatched from (master) — which is what we want, since
+      # master carries the latest build-script fixes. The upload target tag is
+      # resolved separately below.
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Prepare bundles (JDK 17 + Android SDK + Gradle + offline seed)
+        run: npm run prepare-bundles
+
+      - name: Free the download cache to save runner disk
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "$env:USERPROFILE\.cache\apk-exporter-bundles" -ErrorAction SilentlyContinue
+          Get-PSDrive -PSProvider FileSystem | Select-Object Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+
+      - name: Build the installer
+        run: npx --no-install electron-builder --win nsis --publish never
+
+      - name: Resolve the release tag
+        id: rel
+        shell: pwsh
+        run: |
+          if ('${{ github.event_name }}' -eq 'workflow_dispatch') { $tag = '${{ github.event.inputs.tag }}' }
+          else { $tag = '${{ github.ref_name }}' }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Target release: $tag"
+
+      - name: Upload the installer to the Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = Get-ChildItem dist -Filter *.exe -Recurse | Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $exe) { throw "No .exe found in dist/" }
+          Write-Host ("Uploading {0} ({1:N0} MB)" -f $exe.Name, ($exe.Length/1MB))
+          gh release upload ${{ steps.rel.outputs.tag }} "$($exe.FullName)" --clobber
+
+      - name: Also keep the installer as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-exporter-windows-installer
+          path: dist/*.exe
+          if-no-files-found: error

@@ -129,6 +129,28 @@ function extract(zipPath, destDir) {
   }
 }
 
+// Synchronous sleep — prepare-bundles is a linear script.
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// Windows Defender (and the search indexer) briefly lock files right after they
+// are extracted, which makes an immediate renameSync throw EPERM/EBUSY/EACCES.
+// Retry a few times so a transient scan can't fail the whole build.
+function robustRename(src, dest) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    try {
+      if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+      fs.renameSync(src, dest);
+      return;
+    } catch (err) {
+      const transient = err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES';
+      if (transient && attempt < 11) { sleepSync(500); continue; }
+      throw err;
+    }
+  }
+}
+
 // JDK 17, not 21: Gradle < 8.5 cannot RUN on Java 21 at all, while JDK 17
 // runs every Gradle from 7.3 through 9.x AND satisfies AGP 8.x's Java-17
 // requirement. Bundling 17 is what makes old and new projects both build.
@@ -325,9 +347,9 @@ async function main() {
       const nestedPath = path.join(JDK_DIR, nested);
       log(`Promoting nested JDK folder "${nested}" -> ${JDK_DIR}`);
       for (const f of fs.readdirSync(nestedPath)) {
-        fs.renameSync(path.join(nestedPath, f), path.join(JDK_DIR, f));
+        robustRename(path.join(nestedPath, f), path.join(JDK_DIR, f));
       }
-      fs.rmdirSync(nestedPath);
+      fs.rmSync(nestedPath, { recursive: true, force: true });
     }
 
     const javaExe = path.join(JDK_DIR, 'bin', IS_WIN ? 'java.exe' : 'java');
@@ -399,9 +421,8 @@ async function main() {
       const found = findCmdlineToolsRoot(ctRoot);
       if (found && found !== cmdsLatest) {
         log(`Relocating ${path.relative(SDK_DIR, found)} -> cmdline-tools/latest`);
-        fs.rmSync(cmdsLatest, { recursive: true, force: true });
         fs.mkdirSync(path.dirname(cmdsLatest), { recursive: true });
-        fs.renameSync(found, cmdsLatest);
+        robustRename(found, cmdsLatest);
       }
       if (!fs.existsSync(sdkmanagerMarker)) {
         fail('Could not locate sdkmanager after extracting cmdline-tools');
@@ -448,9 +469,8 @@ async function main() {
     extract(zipPath, tmpDir);
     const nested = fs.readdirSync(tmpDir).find((e) => fs.existsSync(path.join(tmpDir, e, 'bin')));
     if (!nested) fail(`gradle-${version} zip did not contain a distribution folder`);
-    fs.rmSync(destDir, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(destDir), { recursive: true });
-    fs.renameSync(path.join(tmpDir, nested), destDir);
+    robustRename(path.join(tmpDir, nested), destDir);
     fs.rmSync(tmpDir, { recursive: true, force: true });
     log(`Gradle ${version} ready at ${destDir}`);
   }

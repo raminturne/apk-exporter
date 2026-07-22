@@ -61,17 +61,29 @@ npm run dist
 `npm run dist` runs `scripts/prepare-bundles.js` first, which downloads and stages everything that ships inside the installer:
 JDK 17, SDK packages (platforms 33–36, build-tools 34–36), the newest Gradle of each major (resolved live from services.gradle.org — currently 7.6.x / 8.14.x / 9.6.x), and then **builds two throwaway projects to produce the offline dependency-cache seed** (needs a working connection to `dl.google.com` — run it on an unfiltered network or add `--skip-seed`).
 
-## Release process (needed for the in-app update check)
+## Release process
 
-1. Bump `version` in `package.json` (e.g. `1.4.0`).
-2. `npm run dist` → installer lands in `dist/`.
-3. Commit, then tag with the **matching** version and push:
+Releases are built and published automatically by GitHub Actions
+([`.github/workflows/release.yml`](.github/workflows/release.yml)): the ~1.4 GB
+installer is built **and uploaded on GitHub's runners**, so nothing large is
+ever uploaded from your own connection.
+
+1. Bump `version` in `package.json` (e.g. `1.4.0`), commit, and push.
+2. Tag the release (the tag **must** match `package.json`) and push the tag:
    ```bash
    git tag v1.4.0
-   git push && git push --tags
+   git push origin v1.4.0
    ```
-4. Create a GitHub Release for that tag at `raminturne/apk-exporter` and attach `dist/APK Exporter Setup 1.4.0.exe`.
-   The in-app check compares the release `tag_name` (minus the `v`) with the running version, and the **Download** button opens the release page.
+3. That's it. The workflow builds the Windows installer, creates the Release if
+   it doesn't exist (with auto-generated notes), and attaches
+   `APK Exporter Setup 1.4.0.exe`. You can also start it from the **Actions**
+   tab, or `gh workflow run release.yml -f tag=v1.4.0`.
+
+The in-app update check compares the release `tag_name` (minus the `v`) with the
+running version, and the **Download** button opens the release page.
+
+To build locally instead: `npm run dist` (needs ~2 GB of downloads and a working
+connection to `dl.google.com`), then attach `dist/*.exe` to the release yourself.
 
 ---
 

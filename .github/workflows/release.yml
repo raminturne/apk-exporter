@@ -70,10 +70,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          $tag = '${{ steps.rel.outputs.tag }}'
           $exe = Get-ChildItem dist -Filter *.exe -Recurse | Sort-Object Length -Descending | Select-Object -First 1
           if (-not $exe) { throw "No .exe found in dist/" }
+          # A tag push can run before a release exists — create one if needed.
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Release $tag does not exist yet — creating it."
+            gh release create $tag --title "APK Exporter $tag" --generate-notes
+          }
           Write-Host ("Uploading {0} ({1:N0} MB)" -f $exe.Name, ($exe.Length/1MB))
-          gh release upload ${{ steps.rel.outputs.tag }} "$($exe.FullName)" --clobber
+          gh release upload $tag "$($exe.FullName)" --clobber
 
       - name: Also keep the installer as a workflow artifact
         uses: actions/upload-artifact@v4

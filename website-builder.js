@@ -11,12 +11,12 @@
 const path = require('path');
 const fs = require('fs');
 
-// Toolchain pinned for the generated project. AGP 8.9.1 + Gradle 8.11.1 is a
-// documented, stable pairing that supports compileSdk/build-tools 35 on JDK 21.
-// The generated project ships its own wrapper, so it is independent of the
-// Gradle version used elsewhere in the app.
+// AGP version pinned for the generated project. The managed-Gradle resolver
+// (gradle-manager.js) maps AGP 8.9.x to Gradle 8.11.1 — the distribution
+// bundled inside the installer — and the shipped dependency-cache seed is
+// built from this exact project shape, so website builds are fully offline.
+// No wrapper is generated; the build runs through the managed distribution.
 const WEBSITE_AGP_VERSION = '8.9.1';
-const WEBSITE_GRADLE_URL = 'https\\://services.gradle.org/distributions/gradle-8.11.1-bin.zip';
 
 function timestampSlug(now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
@@ -492,11 +492,10 @@ function rewriteAssetPaths(wwwDir, onWarn) {
 }
 
 // Write a complete, self-contained Android WebView project into workDir.
-// `templateDir` must contain the Gradle wrapper scripts + jar (wrapper-template).
 // `iconPath` is optional — a PNG/JPG used as the launcher icon.
 // `onWarn` is an optional callback (msg) for rewriter warnings.
 // Returns { entry } — the POSIX path (relative to assets/www) that gets loaded.
-function generateWebsiteProject(websiteDir, workDir, appName, packageName, targets, templateDir, iconPath, onWarn) {
+function generateWebsiteProject(websiteDir, workDir, appName, packageName, targets, iconPath, onWarn) {
   // Start from a clean scratch dir so stale files never leak between builds.
   fs.rmSync(workDir, { recursive: true, force: true });
   fs.mkdirSync(workDir, { recursive: true });
@@ -522,24 +521,6 @@ function generateWebsiteProject(websiteDir, workDir, appName, packageName, targe
   }
 
   const entry = findEntryHtml(assetsDir) || 'index.html';
-
-  // --- Gradle wrapper: reuse the bundled gradlew scripts + jar, but pin our
-  //     own distribution URL so this project is version-independent. ---
-  const wrapperDir = path.join(workDir, 'gradle', 'wrapper');
-  fs.mkdirSync(wrapperDir, { recursive: true });
-  fs.copyFileSync(path.join(templateDir, 'gradlew'), path.join(workDir, 'gradlew'));
-  fs.copyFileSync(path.join(templateDir, 'gradlew.bat'), path.join(workDir, 'gradlew.bat'));
-  fs.copyFileSync(
-    path.join(templateDir, 'gradle', 'wrapper', 'gradle-wrapper.jar'),
-    path.join(wrapperDir, 'gradle-wrapper.jar')
-  );
-  fs.writeFileSync(path.join(wrapperDir, 'gradle-wrapper.properties'),
-    'distributionBase=GRADLE_USER_HOME\n' +
-    'distributionPath=wrapper/dists\n' +
-    `distributionUrl=${WEBSITE_GRADLE_URL}\n` +
-    'zipStoreBase=GRADLE_USER_HOME\n' +
-    'zipStorePath=wrapper/dists\n'
-  );
 
   // --- settings.gradle ---
   fs.writeFileSync(path.join(workDir, 'settings.gradle'),
@@ -689,7 +670,19 @@ function generateWebsiteProject(websiteDir, workDir, appName, packageName, targe
     '            @Override\n' +
     '            public boolean shouldOverrideUrlLoading(WebView view, String url) {\n' +
     '                if (url == null) return false;\n' +
-    '                if (url.startsWith("file://")) return false;\n' +
+    '                if (url.startsWith("file://")) {\n' +
+    '                    // A link to a folder (e.g. .../www/promptpad) must load\n' +
+    '                    // that folder\'s index.html, exactly as a web server\n' +
+    '                    // serves a directory. Loading the full index.html URL\n' +
+    '                    // also keeps the folder\'s own relative asset paths\n' +
+    '                    // resolving correctly.\n' +
+    '                    String indexUrl = resolveAssetIndex(url);\n' +
+    '                    if (indexUrl != null) {\n' +
+    '                        view.loadUrl(indexUrl);\n' +
+    '                        return true;\n' +
+    '                    }\n' +
+    '                    return false;\n' +
+    '                }\n' +
     '                if (url.startsWith("http://") || url.startsWith("https://")\n' +
     '                        || url.startsWith("intent://") || url.startsWith("tg://")\n' +
     '                        || url.startsWith("mailto:") || url.startsWith("tel:")\n' +
@@ -713,6 +706,35 @@ function generateWebsiteProject(websiteDir, workDir, appName, packageName, targe
     '        if (savedInstanceState == null) {\n' +
     `            webView.loadUrl("file:///android_asset/www/${entry}");\n` +
     '        }\n' +
+    '    }\n\n' +
+    '    // Map a folder URL under assets to its index.html. Returns null when\n' +
+    '    // `url` is not a folder that contains an index.html, so the WebView\n' +
+    '    // loads the URL unchanged. This is what lets links like "promptpad/"\n' +
+    '    // work the same way they do on a real web server.\n' +
+    '    private String resolveAssetIndex(String url) {\n' +
+    '        int marker = url.indexOf("/android_asset/");\n' +
+    '        if (marker < 0) return null;\n' +
+    '        String tail = url.substring(marker + "/android_asset/".length());\n' +
+    '        String suffix = "";\n' +
+    '        for (int i = 0; i < tail.length(); i++) {\n' +
+    '            char c = tail.charAt(i);\n' +
+    '            if (c == \'?\' || c == \'#\') { suffix = tail.substring(i); tail = tail.substring(0, i); break; }\n' +
+    '        }\n' +
+    '        while (tail.endsWith("/")) tail = tail.substring(0, tail.length() - 1);\n' +
+    '        if (tail.isEmpty()) return null;\n' +
+    '        String last = tail.substring(tail.lastIndexOf(\'/\') + 1);\n' +
+    '        if (last.indexOf(\'.\') >= 0) return null; // has a file extension -> a file, not a folder\n' +
+    '        try {\n' +
+    '            String[] children = getAssets().list(tail);\n' +
+    '            if (children != null) {\n' +
+    '                for (String child : children) {\n' +
+    '                    if (child.equals("index.html") || child.equals("index.htm")) {\n' +
+    '                        return "file:///android_asset/" + tail + "/" + child + suffix;\n' +
+    '                    }\n' +
+    '                }\n' +
+    '            }\n' +
+    '        } catch (java.io.IOException ignored) {}\n' +
+    '        return null;\n' +
     '    }\n\n' +
     '    @Override\n' +
     '    public boolean onKeyDown(int keyCode, KeyEvent event) {\n' +
@@ -740,7 +762,6 @@ function generateWebsiteProject(websiteDir, workDir, appName, packageName, targe
 
 module.exports = {
   WEBSITE_AGP_VERSION,
-  WEBSITE_GRADLE_URL,
   STATIC_OUTPUT_CANDIDATES,
   timestampSlug,
   sanitizeSegment,

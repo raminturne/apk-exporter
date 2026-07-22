@@ -7,15 +7,36 @@
 </head>
 <body>
   <div class="app">
+
+    <!-- Update notification (hidden until main says a newer release exists) -->
+    <div id="updateBanner" class="update-banner hidden">
+      <span class="update-dot"></span>
+      <span id="updateText" class="update-text">A new version is available.</span>
+      <div class="update-actions">
+        <button id="updateDownloadBtn" class="btn primary small">Download</button>
+        <button id="updateSkipBtn" class="btn ghost small">Skip this version</button>
+        <button id="updateDismissBtn" class="btn ghost small icon" title="Dismiss" aria-label="Dismiss">✕</button>
+      </div>
+    </div>
+
     <header>
-      <h1>APK Exporter</h1>
-      <p class="subtitle">Convert any Android Gradle project into an installable APK</p>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26"><path fill="currentColor" d="M17.6 9.48l1.84-3.18c.16-.31.04-.7-.26-.85-.29-.15-.65-.06-.83.22l-1.88 3.24a11.46 11.46 0 0 0-8.94 0L5.65 5.67c-.19-.29-.58-.38-.87-.2-.28.18-.37.54-.22.83l1.84 3.18C3.24 11.16 1.09 14.5 1 18h22c-.09-3.5-2.24-6.84-5.4-8.52zM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5z"/></svg>
+        </div>
+        <div>
+          <h1>APK Exporter</h1>
+          <p class="subtitle">Any Android project or website, out as an installable APK</p>
+        </div>
+      </div>
     </header>
 
     <section id="prereqCard" class="card">
       <div class="row between">
         <h2>Prerequisites</h2>
         <div class="log-actions">
+          <button id="checkUpdatesBtn" class="btn ghost small">Check for Updates</button>
+          <button id="clearCacheBtn" class="btn ghost small">Clear Build Cache</button>
           <button id="togglePrereqBtn" class="btn ghost small">Hide</button>
           <button id="recheckBtn" class="btn ghost small">Recheck</button>
         </div>
@@ -33,7 +54,11 @@
       <div id="panelProject" class="panel">
         <div class="row">
           <button id="pickBtn" class="btn primary">Choose Project Folder</button>
-          <span id="projectLabel" class="muted">No project selected</span>
+          <span id="projectLabel" class="muted mono">No project selected</span>
+        </div>
+        <div id="recentProjects" class="recents hidden">
+          <span class="recents-label">Recent</span>
+          <div id="recentList" class="recent-list"></div>
         </div>
         <div id="projectStatus" class="status hidden"></div>
         <div class="row">
@@ -51,6 +76,10 @@
             <input type="radio" name="buildType" value="release" />
             Release APK
           </label>
+          <label class="radio" title="Build only from the local dependency cache — no network at all">
+            <input type="checkbox" id="offlineProject" />
+            Offline mode
+          </label>
           <button id="buildBtn" class="btn accent" disabled>Build APK</button>
           <button id="cancelBtn" class="btn danger hidden">Cancel</button>
         </div>
@@ -60,7 +89,7 @@
       <div id="panelWebsite" class="panel hidden">
         <div class="row">
           <button id="pickWebBtn" class="btn primary">Choose Website Folder</button>
-          <span id="webLabel" class="muted">No folder selected</span>
+          <span id="webLabel" class="muted mono">No folder selected</span>
         </div>
         <div id="webStatus" class="status hidden"></div>
 
@@ -76,7 +105,7 @@
         <div class="field-grid">
           <label class="field">
             <span class="field-label">App name</span>
-            <input id="appNameInput" type="text" placeholder="My App" />
+            <input id="appNameInput" type="text" placeholder="My App" dir="auto" />
           </label>
           <label class="field">
             <span class="field-label">Package name</span>
@@ -98,31 +127,81 @@
             <input type="radio" name="buildTypeWeb" value="release" />
             Release APK
           </label>
+          <label class="radio" title="Build only from the local dependency cache — no network at all">
+            <input type="checkbox" id="offlineWebsite" />
+            Offline mode
+          </label>
           <button id="webBuildBtn" class="btn accent" disabled>Build APK from Website</button>
           <button id="webCancelBtn" class="btn danger hidden">Cancel</button>
+        </div>
+      </div>
+
+      <!-- Release signing (shared by both flows; shown when Release is selected) -->
+      <div id="signingSection" class="signing hidden">
+        <label class="radio">
+          <input type="checkbox" id="signingEnabled" />
+          Sign with my own keystore
+        </label>
+        <span class="muted small">Off = standard debug signature (fine for testing, not for app stores)</span>
+        <div id="signingFields" class="signing-fields hidden">
+          <div class="row">
+            <button id="pickKeystoreBtn" class="btn ghost small">Choose Keystore</button>
+            <button id="createKeystoreBtn" class="btn ghost small">Create New Keystore</button>
+            <span id="keystoreLabel" class="muted mono small">No keystore selected</span>
+          </div>
+          <div class="field-grid three">
+            <label class="field">
+              <span class="field-label">Key alias</span>
+              <input id="aliasInput" type="text" placeholder="release" spellcheck="false" />
+            </label>
+            <label class="field">
+              <span class="field-label">Keystore password</span>
+              <input id="storePassInput" type="password" />
+            </label>
+            <label class="field">
+              <span class="field-label">Key password (blank = same)</span>
+              <input id="keyPassInput" type="password" />
+            </label>
+          </div>
+          <label class="radio small">
+            <input type="checkbox" id="rememberPassCheck" />
+            Remember passwords (stored encrypted on this PC)
+          </label>
         </div>
       </div>
     </section>
 
     <section class="card grow">
       <div class="row between">
-        <h2>Build Log</h2>
+        <h2>Build</h2>
         <div class="log-actions">
-          <span id="spinner" class="spinner hidden"></span>
           <button id="copyLogBtn" class="btn ghost small">Copy</button>
           <button id="clearLogBtn" class="btn ghost small">Clear</button>
         </div>
       </div>
+      <div id="buildStatusBar" class="status-bar idle">
+        <span id="statusDot" class="status-dot" aria-hidden="true"></span>
+        <span id="statusFlow" class="status-chip hidden"></span>
+        <span id="statusPhase" class="status-phase">Ready</span>
+        <span id="statusTask" class="status-task mono"></span>
+        <span id="statusElapsed" class="status-elapsed mono"></span>
+      </div>
+      <div id="progressStrip" class="progress-strip idle"><div id="progressFill" class="progress-fill"></div></div>
       <pre id="log"></pre>
     </section>
 
     <section id="resultCard" class="card hidden">
-      <h2>Build Result</h2>
+      <div class="row between">
+        <h2>Build Result</h2>
+        <span id="resultFlowBadge" class="status-chip hidden"></span>
+      </div>
       <div id="resultBody"></div>
     </section>
 
     <footer>
-      Created by Ramin Turne  — Telegram: <span class="tg">Fast_Amozesh</span>
+      <span>Created by Ramin Turne — Telegram: <span class="tg">Fast_Amozesh</span></span>
+      <span class="footer-sep">·</span>
+      <span class="mono">v<span id="appVersion">?</span></span>
     </footer>
   </div>
 

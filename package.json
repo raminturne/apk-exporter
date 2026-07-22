@@ -1,10 +1,14 @@
 {
   "name": "apk-exporter",
-  "version": "1.2.0",
-  "description": "Build APKs from any Android Gradle project or wrap any website (HTML, Next.js, Vite, etc.) into an Android app. Custom launcher icons, configurable export path, bundled JDK 21 + Android SDK.",
+  "version": "1.3.0",
+  "description": "Build APKs from any Android Gradle project or wrap any website (HTML, Next.js, Vite, etc.) into an Android app. Managed Gradle toolchains, offline dependency cache, custom launcher icons, ADB install, release signing. Bundled JDK 17 + Android SDK + Gradle.",
   "main": "main.js",
   "author": "Lion",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/raminturne/apk-exporter.git"
+  },
   "scripts": {
     "start": "electron .",
     "prepare-bundles": "node scripts/prepare-bundles.js",
@@ -38,10 +42,12 @@
       "preload.js",
       "renderer.js",
       "website-builder.js",
+      "gradle-manager.js",
+      "failure-hints.js",
       "index.html",
       "style.css",
       "build/icon.ico",
-      "wrapper-template/**/*"
+      "build/icon.png"
     ],
     "extraResources": [
       {
